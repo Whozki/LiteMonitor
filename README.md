@@ -177,13 +177,19 @@ dotnet build -c Release
 项目已支持在 Windows ARM64 上原生构建与运行（不再写死 x64）：
 
 ```powershell
-# 1. 构建 ARM64 版更新器，并放入 resources 目录
+# 1. 发布 ARM64 主程序（依赖 .NET 8 Desktop Runtime 的单文件发布，与上游发布形态一致）
+#    若 resources\LiteMonitor.Updater.arm64.exe 不存在，构建会自动从同目录的 .b64 文件解码生成
+dotnet publish LiteMonitor.csproj -c Release -r win-arm64 --self-contained false -p:PublishSingleFile=true -o dist\LiteMonitor-win-arm64
+
+# 2. （可选）从源码重新构建 ARM64 版更新器，并放入 resources 目录
 dotnet publish LiteMonitor.Updater\LiteMonitor.Updater.csproj -c Release -r win-arm64 --self-contained false -p:PublishSingleFile=true -o out-updater
 copy out-updater\LiteMonitor.Updater.exe resources\LiteMonitor.Updater.arm64.exe
-
-# 2. 发布 ARM64 主程序（依赖 .NET 8 Desktop Runtime 的单文件发布，与上游发布形态一致）
-dotnet publish LiteMonitor.csproj -c Release -r win-arm64 --self-contained false -p:PublishSingleFile=true -o dist\LiteMonitor-win-arm64
 ```
+
+- ARM64 更新器随源码以 Base64 文件 `resources/LiteMonitor.Updater.arm64.exe.b64` 分发；构建时若缺少 `resources/LiteMonitor.Updater.arm64.exe` 会自动解码，因此可直接构建出包含更新器的完整 ARM64 发布包。也可手动解码：
+  ```powershell
+  [IO.File]::WriteAllBytes('resources\LiteMonitor.Updater.arm64.exe', [Convert]::FromBase64String([IO.File]::ReadAllText('resources\LiteMonitor.Updater.arm64.exe.b64')))
+  ```
 
 - 运行环境：目标机器需安装 **.NET 8 Desktop Runtime (ARM64)**；构建 x64 版本仍使用 `-r win-x64`。
 - 未指定 `-r` 时，构建产物架构跟随构建机（在 ARM64 SDK 上即生成 ARM64 程序）。

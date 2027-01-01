@@ -177,13 +177,19 @@ Output:
 The project can now be built and run natively on Windows ARM64 (the x64 target is no longer hard-coded):
 
 ```powershell
-# 1. Build the ARM64 updater and place it under resources
+# 1. Publish the ARM64 main program (framework-dependent single-file, same form as upstream releases)
+#    If resources\LiteMonitor.Updater.arm64.exe is missing, the build decodes it automatically from the .b64 file in the same folder
+dotnet publish LiteMonitor.csproj -c Release -r win-arm64 --self-contained false -p:PublishSingleFile=true -o dist\LiteMonitor-win-arm64
+
+# 2. (Optional) Rebuild the ARM64 updater from source and place it under resources
 dotnet publish LiteMonitor.Updater\LiteMonitor.Updater.csproj -c Release -r win-arm64 --self-contained false -p:PublishSingleFile=true -o out-updater
 copy out-updater\LiteMonitor.Updater.exe resources\LiteMonitor.Updater.arm64.exe
-
-# 2. Publish the ARM64 main program (framework-dependent single-file, same form as upstream releases)
-dotnet publish LiteMonitor.csproj -c Release -r win-arm64 --self-contained false -p:PublishSingleFile=true -o dist\LiteMonitor-win-arm64
 ```
+
+- The ARM64 updater ships as a Base64 file `resources/LiteMonitor.Updater.arm64.exe.b64`; if `resources/LiteMonitor.Updater.arm64.exe` is missing, the build decodes it automatically, so a single publish command yields a complete ARM64 package including the updater. Manual decode:
+  ```powershell
+  [IO.File]::WriteAllBytes('resources\LiteMonitor.Updater.arm64.exe', [Convert]::FromBase64String([IO.File]::ReadAllText('resources\LiteMonitor.Updater.arm64.exe.b64')))
+  ```
 
 - Runtime requirement: **.NET 8 Desktop Runtime (ARM64)** on the target machine. Use `-r win-x64` to build the x64 version.
 - Without `-r`, the output architecture follows the build machine (an ARM64 SDK produces an ARM64 apphost).

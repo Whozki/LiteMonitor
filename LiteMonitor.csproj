@@ -92,4 +92,19 @@
   <ItemGroup>
     <Folder Include="src\UI\Settings\" />
   </ItemGroup>
+
+  <!-- ARM64 更新器以 Base64 随源码分发（resources\LiteMonitor.Updater.arm64.exe.b64）：
+       若本地没有 resources\LiteMonitor.Updater.arm64.exe，构建/发布前自动解码生成，
+       使克隆分支后无需额外步骤即可产出包含 ARM64 更新器的完整发布包。 -->
+  <Target Name="RestoreArm64UpdaterFromBase64"
+          BeforeTargets="AssignTargetPaths"
+          Condition="!Exists('resources\LiteMonitor.Updater.arm64.exe') and Exists('resources\LiteMonitor.Updater.arm64.exe.b64')">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -Command &quot;[IO.File]::WriteAllBytes('resources\LiteMonitor.Updater.arm64.exe', [Convert]::FromBase64String([IO.File]::ReadAllText('resources\LiteMonitor.Updater.arm64.exe.b64')))&quot;" />
+    <ItemGroup>
+      <Content Include="resources\LiteMonitor.Updater.arm64.exe">
+        <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+        <CopyToPublishDirectory>Always</CopyToPublishDirectory>
+      </Content>
+    </ItemGroup>
+  </Target>
 </Project>
