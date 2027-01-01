@@ -172,6 +172,30 @@ Output:
 
 ---
 
+### Windows ARM64 Native Build
+
+The project can now be built and run natively on Windows ARM64 (the x64 target is no longer hard-coded):
+
+```powershell
+# 1. Build the ARM64 updater and place it under resources
+dotnet publish LiteMonitor.Updater\LiteMonitor.Updater.csproj -c Release -r win-arm64 --self-contained false -p:PublishSingleFile=true -o out-updater
+copy out-updater\LiteMonitor.Updater.exe resources\LiteMonitor.Updater.arm64.exe
+
+# 2. Publish the ARM64 main program (framework-dependent single-file, same form as upstream releases)
+dotnet publish LiteMonitor.csproj -c Release -r win-arm64 --self-contained false -p:PublishSingleFile=true -o dist\LiteMonitor-win-arm64
+```
+
+- Runtime requirement: **.NET 8 Desktop Runtime (ARM64)** on the target machine. Use `-r win-x64` to build the x64 version.
+- Without `-r`, the output architecture follows the build machine (an ARM64 SDK produces an ARM64 apphost).
+- Known ARM64 limitations:
+  - LibreHardwareMonitor 0.9.6 reads CPUID by executing x64 machine code in its CPU group, which throws `SEHException` in an ARM64 process and makes `Computer.Open()` fail. The LHM CPU group is therefore disabled on ARM64: CPU usage / clock come from Windows performance counters, while **CPU temperature / power / fan are unavailable**, and `CPU.Temp` is hidden by default (no fake 0°C when there is no data).
+  - GPU sensors depend on LibreHardwareMonitor support for the device GPU (Snapdragon Adreno is not supported yet); when the GPU is unsupported, GPU usage / temperature / VRAM stay at 0.00 and **do not represent real measurements**.
+  - The FPS component PresentMon (`resources/assets/LiteMonitorFPS.exe`) only ships an official x64 build; on Windows ARM64 it runs under x64 emulation and is optional.
+  - PawnIO is no longer required or forced on ARM64.
+  - Auto-update on ARM64 only looks for `LiteMonitor_v{version}-win-arm64.zip`; if that asset does not exist, it asks the user to download manually. Before applying an update, the updater validates the PE architecture of both the package's main executable and the updater, preventing x64 and ARM64 installs from overwriting each other.
+
+---
+
 ## 📄 License
 Released under the **MIT License** (free for personal & commercial use).
 

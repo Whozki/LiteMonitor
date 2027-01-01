@@ -370,19 +370,45 @@ namespace LiteMonitor
             }
             else
             {
-                // B. 预更新失败 (ZIP异常?)，尝试回退到现有文件
-                string newUpdater = Path.Combine(resourcesDir, "LiteMonitor.Updater.exe");
-                string oldUpdater = Path.Combine(resourcesDir, "Updater.exe");
+                // B. 预更新失败 (ZIP异常或包内 Updater 架构不匹配)，尝试回退到现有文件
+                // 优先选择与当前进程架构一致的 Updater；ARM64 安装中同时带有 x64 (上游预编译) 与 ARM64 版本。
+                string[] candidates = PlatformArch.IsArm64
+                    ? new[] { "LiteMonitor.Updater.arm64.exe", "LiteMonitor.Updater.exe", "Updater.exe" }
+                    : new[] { "LiteMonitor.Updater.exe", "Updater.exe" };
 
-                if (File.Exists(newUpdater)) updater = newUpdater;
-                else if (File.Exists(oldUpdater)) updater = oldUpdater;
+                foreach (var name in candidates)
+                {
+                    string candidate = Path.Combine(resourcesDir, name);
+                    if (File.Exists(candidate) && PlatformArch.IsExecutableForCurrentProcess(candidate))
+                    {
+                        updater = candidate;
+                        break;
+                    }
+                }
+
+                // 极旧安装目录兜底（仅 x64）：没有可识别架构的 Updater 时仍使用原逻辑；
+                // ARM64 不回退到其他架构的 Updater，避免在模拟环境下执行不匹配的更新流程。
+                if (string.IsNullOrEmpty(updater) && !PlatformArch.IsArm64)
+                {
+                    foreach (var name in candidates)
+                    {
+                        string candidate = Path.Combine(resourcesDir, name);
+                        if (File.Exists(candidate))
+                        {
+                            updater = candidate;
+                            break;
+                        }
+                    }
+                }
             }
 
             // ★★★ 3. 最终检查 ★★★
             if (string.IsNullOrEmpty(updater) || !File.Exists(updater))
             {
                 bool isZh = _settings?.Language?.ToLower() == "zh";
-                string msg = isZh ? $"找不到更新程序，请尝试重新安装。\nSearch Path: {resourcesDir}" : $"Updater not found, please reinstall.\nSearch Path: {resourcesDir}";
+                string msg = isZh
+                    ? (PlatformArch.IsArm64 ? $"找不到适用于 ARM64 的更新程序，请手动下载更新包或重新安装。\nSearch Path: {resourcesDir}" : $"找不到更新程序，请尝试重新安装。\nSearch Path: {resourcesDir}")
+                    : (PlatformArch.IsArm64 ? $"ARM64 updater not found, please download the update package manually or reinstall.\nSearch Path: {resourcesDir}" : $"Updater not found, please reinstall.\nSearch Path: {resourcesDir}");
                 string title = isZh ? "文件丢失" : "File Missing";
                 
                 MessageBox.Show(msg, title, MessageBoxButtons.OK, MessageBoxIcon.Error);

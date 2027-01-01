@@ -324,7 +324,8 @@ namespace LiteMonitor.src.SystemServices
                         {
                             result = fallbackT.Value;
                         }
-                        if (result == null) result = 0f;
+                        // ARM64 没有可用的 LHM CPU 传感器时保持 null（不伪造 0°C），x64 保持原有行为
+                        if (result == null && !PlatformArch.IsArm64) result = 0f;
                         break;
 
                     // 4. 每日流量

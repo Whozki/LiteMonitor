@@ -35,6 +35,8 @@ namespace LiteMonitor.src.SystemServices
         };
 
         // ★★★ [新增] PresentMon 下载源 (FPS 单独下载用) ★★★
+        // 注意：LiteMonitorFPS.exe 为 PresentMon 1.9.2 的官方 x64 构建（上游无 ARM64 构建）。
+        // 在 Windows ARM64 上它通过系统自带的 x64 模拟运行，属可选组件，不影响主程序原生运行。
         private readonly string[] _presentMonUrls = new[]
         {
             "https://gitee.com/Diorser/LiteMonitor/raw/master/resources/assets/LiteMonitorFPS.exe",
@@ -498,6 +500,10 @@ namespace LiteMonitor.src.SystemServices
 
         private bool IsPawnIORequiredByConfig()
         {
+            // ARM64：LHM 0.9.6 的 CPU 组在 ARM64 进程下不可用（CPU 探测基于 x64 机器码），
+            // 已在 HardwareMonitor 中禁用该组，CPU 负载/频率由 Windows 性能计数器提供；
+            // PawnIO 驱动无法带来额外的 ARM64 CPU 传感器数据，因此不强制安装/弹窗。
+            if (PlatformArch.IsArm64) return false;
             return _cfg.IsAnyEnabled("CPU");
         }
 

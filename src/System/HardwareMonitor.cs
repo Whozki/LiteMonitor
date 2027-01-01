@@ -62,12 +62,16 @@ namespace LiteMonitor.src.SystemServices
             // 1. 初始化 Computer
             _computer = new Computer()
             {
-                // ★★★ 修正：强制开启 CPU ★★★
-                // 必须始终为 true。如果依赖 IsAnyEnabled("")，当用户未开启任何 CPU 监控项时，
+                // x64：必须始终为 true。如果依赖 IsAnyEnabled("")，当用户未开启任何 CPU 监控项时，
                 // LHM 将不会初始化 CPU 节点。后续即使通过热切换开启了风扇监控，
                 // 由于 RefreshHardwareConfig 仅切换 IsControllerEnabled 而不更新 IsCpuEnabled，
                 // 依然无法读取到依赖 CPU 节点的传感器数据。
-                IsCpuEnabled = true, 
+                //
+                // ARM64：LibreHardwareMonitor 0.9.6 的 CPU 组通过执行 x64 机器码（OpCode.CpuId）读取 CPUID/RDTSC，
+                // 在原生 ARM64 进程中会抛 SEHException，并导致 Computer.Open() 整体失败
+                // （内存、网络、电池等其余硬件也无法加载）。因此 ARM64 下禁用 LHM CPU 组，
+                // CPU 负载/频率改由 PerformanceCounterManager（Windows 性能计数器）提供。
+                IsCpuEnabled = !PlatformArch.IsArm64,
                 
                 IsGpuEnabled = true,
                 IsMemoryEnabled = true,

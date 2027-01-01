@@ -172,6 +172,30 @@ dotnet build -c Release
 
 ---
 
+### Windows ARM64 原生构建与发布
+
+项目已支持在 Windows ARM64 上原生构建与运行（不再写死 x64）：
+
+```powershell
+# 1. 构建 ARM64 版更新器，并放入 resources 目录
+dotnet publish LiteMonitor.Updater\LiteMonitor.Updater.csproj -c Release -r win-arm64 --self-contained false -p:PublishSingleFile=true -o out-updater
+copy out-updater\LiteMonitor.Updater.exe resources\LiteMonitor.Updater.arm64.exe
+
+# 2. 发布 ARM64 主程序（依赖 .NET 8 Desktop Runtime 的单文件发布，与上游发布形态一致）
+dotnet publish LiteMonitor.csproj -c Release -r win-arm64 --self-contained false -p:PublishSingleFile=true -o dist\LiteMonitor-win-arm64
+```
+
+- 运行环境：目标机器需安装 **.NET 8 Desktop Runtime (ARM64)**；构建 x64 版本仍使用 `-r win-x64`。
+- 未指定 `-r` 时，构建产物架构跟随构建机（在 ARM64 SDK 上即生成 ARM64 程序）。
+- ARM64 已知限制：
+  - LibreHardwareMonitor 0.9.6 的 CPU 组通过执行 x64 机器码读取 CPUID，在 ARM64 进程中会抛 `SEHException` 导致 `Computer.Open()` 整体失败，因此 ARM64 下禁用 LHM 的 CPU 组：CPU 使用率 / 频率由 Windows 性能计数器提供，**CPU 温度 / 功耗 / 风扇暂不可用**，默认隐藏 `CPU.Temp`（无数据时不再显示 0°C）。
+  - GPU 传感器取决于 LibreHardwareMonitor 是否支持设备 GPU（骁龙 Adreno 核显暂不支持）；若设备 GPU 未被支持，GPU 使用率 / 温度 / 显存会持续显示 0.00，**不代表真实测量结果**。
+  - 帧率组件 PresentMon（`resources/assets/LiteMonitorFPS.exe`）目前仅有 x64 官方构建，在 Windows ARM64 上通过系统 x64 模拟运行，属可选功能。
+  - ARM64 下不再强制安装 PawnIO 驱动。
+  - 自动更新在 ARM64 下仅查找 `LiteMonitor_v{版本}-win-arm64.zip`；若尚未提供该包会提示手动下载。更新前会校验更新包主程序与更新器的 PE 架构，阻止 x64 / ARM64 互相覆盖。
+
+---
+
 ## 📄 开源协议
 本项目基于 **MIT License** 开源，可自由使用、修改与分发。
 

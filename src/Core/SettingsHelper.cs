@@ -166,7 +166,8 @@ namespace LiteMonitor
                
                 // [2xx] CPU
                 new MonitorItemConfig { Key = "CPU.Load",  SortIndex = 201, VisibleInPanel = true, VisibleInTaskbar = true },
-                new MonitorItemConfig { Key = "CPU.Temp",  SortIndex = 202, VisibleInPanel = true, VisibleInTaskbar = true },
+                // ARM64：LHM 0.9.6 的 CPU 组不可用，无法读取 CPU 温度，默认隐藏以免显示 0°C
+                new MonitorItemConfig { Key = "CPU.Temp",  SortIndex = 202, VisibleInPanel = !PlatformArch.IsArm64, VisibleInTaskbar = !PlatformArch.IsArm64 },
                 new MonitorItemConfig { Key = "CPU.Clock", SortIndex = 203, VisibleInPanel = false },
                 new MonitorItemConfig { Key = "CPU.Power", SortIndex = 204, VisibleInPanel = false },
                 // [New] CPU Voltage

@@ -55,14 +55,21 @@ namespace LiteMonitor
         {
             
             // Gitee Releases
-            "https://gitee.com/Diorser/LiteMonitor/releases/download/v{0}/LiteMonitor_v{0}-win-x64.zip",
+            "https://gitee.com/Diorser/LiteMonitor/releases/download/v{0}/LiteMonitor_v{0}-{1}.zip",
             // 国内 CDN
-            "https://litemonitor.cn/update/LiteMonitor_v{0}-win-x64.zip",
+            "https://litemonitor.cn/update/LiteMonitor_v{0}-{1}.zip",
             // Github Releases
-            "https://github.com/Diorser/LiteMonitor/releases/download/v{0}/LiteMonitor_v{0}-win-x64.zip",
+            "https://github.com/Diorser/LiteMonitor/releases/download/v{0}/LiteMonitor_v{0}-{1}.zip",
 
             
         };
+
+        /// <summary>
+        /// 按当前进程架构填充镜像模板：{0}=版本号，{1}=架构后缀（win-x64 / win-arm64）。
+        /// ARM64 版本只拉取 win-arm64 更新包，避免用 x64 包覆盖原生安装。
+        /// </summary>
+        private static string FormatMirrorUrl(string template, string version)
+            => string.Format(template, version, PlatformArch.UpdateAssetSuffix);
 
         /// <summary>
         /// 缓存最新版本信息，供菜单等处使用
@@ -124,9 +131,24 @@ namespace LiteMonitor
 
                     // ---- 获取排序后的下载源 (最快优先) ----
                     var sortedUrls = await GetSortedZipUrls(latest);
+                    bool isZh = settings?.Language?.ToLower() == "zh";
+
+                    // 没有可用的当前架构更新包（例如上游尚未发布 win-arm64 包）：不要弹出无效的下载流程
+                    if (sortedUrls.Count == 0)
+                    {
+                        if (showMessage)
+                        {
+                            MessageBox.Show(
+                                isZh
+                                    ? $"未找到可用的 Windows ARM64 更新包（LiteMonitor_v{latest}-win-arm64.zip），或无法连接下载源。\n请前往发布页手动下载。"
+                                    : $"No Windows ARM64 update package (LiteMonitor_v{latest}-win-arm64.zip) is available, or the download servers are unreachable.\nPlease download it from the release page.",
+                                isZh ? "检查更新" : "Update Check",
+                                MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        }
+                        return;
+                    }
 
                     // ---- 加载设置并弹出更新窗口 ----
-                    bool isZh = settings?.Language?.ToLower() == "zh";
 
                     var context = new DownloadContext
                     {
@@ -240,12 +262,12 @@ namespace LiteMonitor
         // ========================================================
         private static async Task<List<string>> GetSortedZipUrls(string version)
         {
-            var tests = new Task<(string url, long speed)>[Mirrors.Length];
+            string[] urls = Mirrors.Select(m => FormatMirrorUrl(m, version)).ToArray();
+            var tests = new Task<(string url, long speed)>[urls.Length];
 
-            for (int i = 0; i < Mirrors.Length; i++)
+            for (int i = 0; i < urls.Length; i++)
             {
-                string url = string.Format(Mirrors[i], version);
-                tests[i] = TestMirrorSpeed(url);
+                tests[i] = TestMirrorSpeed(urls[i]);
             }
 
             var results = await Task.WhenAll(tests);
@@ -256,10 +278,12 @@ namespace LiteMonitor
                 .Select(r => r.url)
                 .ToList();
 
-            // 如果所有源都失败(speed=0)，至少保留默认顺序的 URL 以供重试
+            // 如果所有源都失败(speed=0)：
+            // - ARM64：可能尚未发布 win-arm64 更新包，返回空列表让调用方给出明确提示；
+            // - x64：保持原有兜底，至少保留默认顺序的 URL 以供重试。
             if (sorted.Count == 0 || results.All(r => r.speed == 0))
             {
-                 return Mirrors.Select(m => string.Format(m, version)).ToList();
+                return PlatformArch.IsArm64 ? new List<string>() : urls.ToList();
             }
 
             return sorted;
@@ -372,29 +396,47 @@ namespace LiteMonitor
                 // 3. 打开 ZIP 查找 Updater
                 using (var archive = ZipFile.OpenRead(zipPath))
                 {
-                    // 优先找新版
-                    var entry = archive.Entries.FirstOrDefault(e => 
-                        e.FullName.EndsWith("LiteMonitor.Updater.exe", StringComparison.OrdinalIgnoreCase));
-                    
-                    // 没找到则找旧版
-                    if (entry == null)
-                    {
-                        entry = archive.Entries.FirstOrDefault(e => 
-                            e.FullName.EndsWith("Updater.exe", StringComparison.OrdinalIgnoreCase));
-                    }
+                    // 按当前进程架构的优先级选择条目：ARM64 优先新版 .arm64.exe，其次通用名；x64 使用通用名。
+                    string[] preferredNames = PlatformArch.IsArm64
+                        ? new[] { "LiteMonitor.Updater.arm64.exe", "LiteMonitor.Updater.exe", "Updater.exe" }
+                        : new[] { "LiteMonitor.Updater.exe", "Updater.exe" };
 
-                    if (entry != null)
+                    foreach (string name in preferredNames)
                     {
+                        var entry = archive.Entries.FirstOrDefault(e =>
+                            !string.IsNullOrEmpty(e.Name) &&
+                            Path.GetFileName(e.FullName).Equals(name, StringComparison.OrdinalIgnoreCase));
+                        if (entry == null) continue;
+
                         // 确定解压目标路径 (保持文件名一致)
-                        string fileName = Path.GetFileName(entry.FullName);
-                        string targetPath = Path.Combine(resourcesDir, fileName);
+                        string targetPath = Path.Combine(resourcesDir, name);
 
-                        // 4. 解压新文件 (覆盖)
-                        entry.ExtractToFile(targetPath, true);
-                        
-                        Debug.WriteLine($"[UpdateChecker] Updater 预更新成功: {targetPath}");
-                        
-                        return targetPath;
+                        // 4. 先解压到临时文件并校验 PE 架构，防止把其他架构的 Updater 覆盖到当前安装
+                        string tempPath = targetPath + ".new";
+                        try
+                        {
+                            entry.ExtractToFile(tempPath, true);
+
+                            if (!PlatformArch.IsExecutableForCurrentProcess(tempPath))
+                            {
+                                ushort? actual = PlatformArch.GetExecutableMachine(tempPath);
+                                ushort? expected = PlatformArch.GetCurrentMachine();
+                                Debug.WriteLine($"[UpdateChecker] 跳过架构不匹配的 Updater: {name}, expected={(expected.HasValue ? PlatformArch.GetArchName(expected.Value) : "unknown")}, actual={(actual.HasValue ? PlatformArch.GetArchName(actual.Value) : "unknown")}");
+                                try { File.Delete(tempPath); } catch { }
+                                continue;
+                            }
+
+                            File.Move(tempPath, targetPath, true);
+
+                            Debug.WriteLine($"[UpdateChecker] Updater 预更新成功: {targetPath}");
+
+                            return targetPath;
+                        }
+                        catch (Exception ex)
+                        {
+                            try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+                            Debug.WriteLine($"[UpdateChecker] Updater 预更新失败: {ex.Message}");
+                        }
                     }
                 }
             }

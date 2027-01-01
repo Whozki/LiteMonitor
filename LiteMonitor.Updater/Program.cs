@@ -67,9 +67,22 @@ namespace LiteMonitor.Updater
             // ===========================================================
             string realFolder = ResolveZipRoot(tempDir);
 
+            // 跨架构保护：更新包内 LiteMonitor.exe 的 PE 架构必须与当前安装一致，
+            // 避免把 x64 更新包解压到 ARM64 安装目录（反之亦然）后覆盖原生程序。
+            if (!IsUpdatePackageCompatible(realFolder, baseDir))
+            {
+                LogError(baseDir, "更新包主程序缺失、架构无法识别或与当前安装不一致，已中止更新。");
+                try { Directory.Delete(tempDir, true); } catch { }
+                try { File.Delete(zipFile); } catch { }
+                // 拒绝更新不等于更新成功：重启主程序但不得写入 update_success 标记
+                RestartMain(baseDir, markSuccess: false);
+                return;
+            }
+
             // ===========================================================
             // 5. 覆盖更新文件 (带重试机制)
             // ===========================================================
+            bool copyFailed = false;
             try
             {
                 foreach (string srcPath in Directory.GetFiles(realFolder, "*", SearchOption.AllDirectories))
@@ -82,10 +95,10 @@ namespace LiteMonitor.Updater
                     // 因此，Updater 运行时，它自己已经是最新版，无需再次覆盖。
                     // 直接跳过，避免“文件正在使用”错误。
                     // 兼容旧版 Updater.exe 和新版 LiteMonitor.Updater.exe
-                    if (rel.EndsWith("Updater.exe", StringComparison.OrdinalIgnoreCase) || 
-                        rel.EndsWith("LiteMonitor.Updater.exe", StringComparison.OrdinalIgnoreCase))
+                    if (rel.EndsWith("Updater.exe", StringComparison.OrdinalIgnoreCase) ||
+                        rel.EndsWith("Updater.arm64.exe", StringComparison.OrdinalIgnoreCase))
                     {
-                        continue; 
+                        continue;
                     }
 
                     Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
@@ -94,12 +107,14 @@ namespace LiteMonitor.Updater
                     if (!TryCopyFile(srcPath, destPath))
                     {
                         LogError(baseDir, $"无法覆盖文件 (被占用): {rel}");
+                        copyFailed = true;
                     }
                 }
             }
             catch (Exception ex)
             {
                 LogError(baseDir, "复制更新文件失败：" + ex.Message);
+                copyFailed = true;
             }
 
             // ===========================================================
@@ -111,7 +126,8 @@ namespace LiteMonitor.Updater
             // ===========================================================
             // 7. 重启 LiteMonitor
             // ===========================================================
-            RestartMain(baseDir);
+            // 只有全部文件覆盖成功才标记“更新成功”
+            RestartMain(baseDir, markSuccess: !copyFailed);
         }
 
         // ======================================================
@@ -160,6 +176,44 @@ namespace LiteMonitor.Updater
         }
 
         // ------------------ 辅助方法 (重试机制) ------------------
+
+        private static bool IsUpdatePackageCompatible(string realFolder, string baseDir)
+        {
+            // 更新包必须包含主程序，且两端 PE 架构均可识别并一致才允许覆盖；
+            // 缺失、损坏或无法识别一律拒绝，避免损坏/跨架构更新包覆盖现有安装。
+            string newExe = Path.Combine(realFolder, ExeName);
+            string currentExe = Path.Combine(baseDir, ExeName);
+            if (!File.Exists(newExe) || !File.Exists(currentExe)) return false;
+
+            ushort? newMachine = GetPeMachine(newExe);
+            ushort? currentMachine = GetPeMachine(currentExe);
+            if (newMachine == null || currentMachine == null) return false;
+
+            return newMachine == currentMachine;
+        }
+
+        private static ushort? GetPeMachine(string path)
+        {
+            try
+            {
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var br = new BinaryReader(fs);
+                if (fs.Length < 0x40) return null;
+                if (br.ReadUInt16() != 0x5A4D) return null; // MZ
+
+                fs.Position = 0x3C;
+                int peOffset = br.ReadInt32();
+                if (peOffset <= 0 || (long)peOffset + 6 > fs.Length) return null;
+
+                fs.Position = peOffset;
+                if (br.ReadUInt32() != 0x00004550) return null; // PE\0\0
+                return br.ReadUInt16();
+            }
+            catch
+            {
+                return null;
+            }
+        }
 
         private static bool TryCopyFile(string src, string dest)
         {
@@ -227,16 +281,19 @@ namespace LiteMonitor.Updater
                 return entries[0];
             return tempDir;
         }
-        //重启主程序
-        private static void RestartMain(string baseDir)
+        //重启主程序（markSuccess = false 用于中止/失败分支，避免主程序误报“已成功更新”）
+        private static void RestartMain(string baseDir, bool markSuccess = true)
         {
-            // ★★★ [新增] 创建更新成功标志文件 ★★★
-            try 
+            // ★★★ [新增] 创建更新成功标志文件（仅在更新真正完成时写入） ★★★
+            if (markSuccess)
             {
-                string tokenPath = Path.Combine(baseDir, "update_success");
-                File.Create(tokenPath).Close(); // 创建并立即关闭释放句柄
+                try
+                {
+                    string tokenPath = Path.Combine(baseDir, "update_success");
+                    File.Create(tokenPath).Close(); // 创建并立即关闭释放句柄
+                }
+                catch { /* 忽略无法创建标志的错误，不影响启动 */ }
             }
-            catch { /* 忽略无法创建标志的错误，不影响启动 */ }
 
             // 原有启动逻辑
             string exePath = Path.Combine(baseDir, ExeName);
